@@ -1,0 +1,36 @@
+{
+  "background_color": "#fff6d8",
+  "categories": [
+    "education",
+    "health",
+    "productivity"
+  ],
+  "description": "乌萨奇生活小助手：登录保存 API 设置，日程、三餐 AI 分析热量、娱乐和期末考试进度。",
+  "display": "standalone",
+  "display_override": [
+    "standalone",
+    "minimal-ui"
+  ],
+  "icons": [
+    {
+      "src": "app-icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "app-icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ],
+  "id": "./",
+  "lang": "zh-CN",
+  "name": "乌萨奇生活小助手",
+  "orientation": "portrait",
+  "scope": "./",
+  "short_name": "生活助手",
+  "start_url": "./",
+  "theme_color": "#ffd93d"
+}
