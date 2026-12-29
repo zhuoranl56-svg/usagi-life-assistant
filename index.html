@@ -1907,7 +1907,20 @@
         </section>
 
         <section class="panel" aria-label="备份与恢复">
-          <h3>备份与恢复</h3>
+          <h3>检查本机记录</h3>
+          <p id="recordReport" aria-live="polite">查看此入口保存的所有日期的记录和自动备份。</p>
+          <div class="row" style="margin-bottom:18px">
+            <button class="btn small" id="checkRecords" type="button">检查本机记录</button>
+            <button class="btn small ghost hidden" id="mergeBackup" type="button">合并自动备份</button>
+          </div>
+          <h3>迁移记录</h3>
+          <p>在原浏览器导出文件，再从桌面图标打开「我的」导入。包含日程、三餐、科目、卡片、番茄统计和娱乐成绩。账号和 API 密钥单独保存在本机。</p>
+          <label class="auth-remember"><input type="checkbox" id="includeChats">同时导出聊天内容和图片</label>
+          <div class="row" style="margin:12px 0 18px">
+            <button class="btn primary small" id="transferOut" type="button">导出记录</button>
+            <button class="btn small" id="transferIn" type="button">导入记录</button>
+          </div>
+          <h3>复习备份与恢复</h3>
           <p>进度保存在这台手机的浏览器里。换手机、清缓存之前，先导出一份备份文件；导入时按卡片编号合并，不会覆盖你已有的进度。</p>
           <div class="row">
             <button class="btn small" id="exportBtn" type="button">
@@ -2367,10 +2380,10 @@
           state = normalize(JSON.parse(rawText));
         } catch (e) {
           /* 解析失败：把原始数据原样备份，绝不直接覆盖清掉 */
-          try { localStorage.setItem(BACKUP_KEY, rawText); } catch (e2) {}
+          try { localStorage.setItem(STORAGE_KEY + ":unreadable", rawText); } catch (e2) {}
           state = normalize(null);
-          storageOK = storageOK; /* 仍可继续使用，备份可恢复 */
-          setTimeout(function () { toast("旧数据读取异常，已自动备份，可在「我的」里恢复"); }, 600);
+          storageOK = false;
+          setTimeout(function () { toast("旧数据读取异常，请保留本机数据并检查备份"); }, 600);
         }
       }
       function save() {
@@ -2973,6 +2986,156 @@
       });
 
       /* ---------- 导出 / 导入 / 恢复 / 清空 ---------- */
+      function checkRecords() {
+        var report = $("recordReport");
+        $("mergeBackup").classList.add("hidden");
+        var parts = [isStandaloneApp() ? "桌面版" : "浏览器版"];
+        try {
+          var exam = normalize(JSON.parse(localStorage.getItem(STORAGE_KEY)));
+          var records = readRecords(JSON.parse(localStorage.getItem(SCHEDULE_KEY)), JSON.parse(localStorage.getItem(MEALS_KEY)));
+          var focus = JSON.parse(localStorage.getItem(FOCUS_KEY)) || {};
+          var summary = Object.assign(exam, records, {
+            days: focus.days || {}, chat: askMessages, ball: ballMessages
+          });
+          parts.push("全部日期共 " + transferSummary(summary));
+          var dates = records.schedule.concat(records.meals.entries).map(function (item) { return item.date; }).sort();
+          if (dates.length) parts.push("日程和饮食日期：" + dates[0] + " 至 " + dates[dates.length - 1]);
+          parts.push("本机账号 " + accounts.length + " 个");
+          var backup = normalize(JSON.parse(localStorage.getItem(BACKUP_KEY)));
+          parts.push("复习自动备份：" + backup.subjects.length + " 门科目、" + backup.cards.length + " 张卡片");
+          $("mergeBackup").classList.toggle("hidden", !backup.subjects.length);
+        } catch (error) {
+          parts.push("部分存储无法读取，请保留原数据，暂时不要清空或导入");
+        }
+        report.textContent = parts.join("。") + "。";
+      }
+      $("checkRecords").addEventListener("click", checkRecords);
+      $("mergeBackup").addEventListener("click", function () {
+        try {
+          var backup = normalize(JSON.parse(localStorage.getItem(BACKUP_KEY)));
+          if (!backup.subjects.length) return checkRecords();
+          previewTransfer(Object.assign(backup, { schedule: [], meals: { entries: [] }, days: {} }));
+        } catch (error) { toast("无法读取自动备份"); }
+      });
+      function transferData() {
+        var data = {
+          app: "usagi-records-v1", exportedAt: new Date().toISOString(),
+          subjects: state.subjects, cards: state.cards,
+          schedule: scheduleItems, meals: mealState, days: focusState.days, fun: funState
+        };
+        if ($("includeChats").checked) {
+          data.chat = askMessages.slice(-60);
+          data.ball = ballMessages.slice(-40);
+        }
+        return data;
+      }
+      function transferSummary(data) {
+        return data.schedule.length + " 条日程、" + data.meals.entries.length + " 条饮食、" +
+          data.subjects.length + " 门科目、" + data.cards.length + " 张卡片、" +
+          Object.values(data.days).filter(function (d) { return d.count || d.minutes || d.lazy; }).length +
+          " 天番茄记录、" + ((data.chat || []).length + (data.ball || []).length) + " 条对话";
+      }
+      function mergeRecords(data) {
+        var changes = new Map();
+        function stage(key, value) {
+          var stored = localStorage.getItem(key);
+          if (stored !== null) JSON.parse(stored);
+          changes.set(key, JSON.stringify(value));
+        }
+        function merge(current, incoming) {
+          var ids = new Set(current.map(function (item) { return item.id; }));
+          return current.concat(incoming.filter(function (item) {
+            if (ids.has(item.id)) return false;
+            ids.add(item.id);
+            return true;
+          }));
+        }
+        var exam = normalize(data);
+        var records = readRecords(data.schedule, data.meals);
+        if (records.schedule.length !== data.schedule.length || records.meals.entries.length !== data.meals.entries.length ||
+            exam.subjects.length !== data.subjects.length || exam.cards.length !== data.cards.length) throw Error("invalid");
+        var next = {
+          schemaVersion: SCHEMA_VERSION, subjects: merge(state.subjects, exam.subjects),
+          cards: merge(state.cards, exam.cards)
+        };
+        if (exam.subjects.length) stage(STORAGE_KEY, next);
+        if (records.schedule.length) stage(SCHEDULE_KEY, merge(scheduleItems, records.schedule));
+        if (records.meals.entries.length) stage(MEALS_KEY, {
+          goalKcal: localStorage.getItem(MEALS_KEY) ? mealState.goalKcal : records.meals.goalKcal,
+          entries: merge(mealState.entries, records.meals.entries)
+        });
+        var focus = JSON.parse(localStorage.getItem(FOCUS_KEY) || "{}");
+        var days = Object.assign({}, focusState.days);
+        Object.keys(data.days).forEach(function (day) {
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) throw Error("date");
+          var prior = days[day] || {};
+          var incoming = data.days[day];
+          var best = {};
+          ["count", "minutes", "lazy"].forEach(function (key) {
+            best[key] = Math.max(prior[key] || 0, numOr0(incoming[key]));
+          });
+          days[day] = best;
+        });
+        if (Object.keys(data.days).length) stage(FOCUS_KEY, Object.assign(focus, { days: days }));
+        var fun = data.fun;
+        if (fun && fun.rps) {
+          var scores = {};
+          ["win", "draw", "lose"].forEach(function (key) {
+            scores[key] = Math.max(funState.rps[key], numOr0(fun.rps[key]));
+          });
+          var bestFun = Object.assign({}, funState, { poke: Math.max(funState.poke, numOr0(fun.poke)), rps: scores });
+          if (typeof fun.fortuneDate === "string" && fun.fortuneDate > funState.fortuneDate && Number.isInteger(fun.fortuneIdx)) {
+            bestFun.fortuneDate = fun.fortuneDate;
+            bestFun.fortuneIdx = fun.fortuneIdx;
+          }
+          stage(FUN_KEY, bestFun);
+        }
+        function addChat(key, current, incoming, limit) {
+          if (current.length || !Array.isArray(incoming) || !incoming.length) return;
+          stage(key, incoming.slice(-limit).map(function (m) {
+            if (!["assistant","user"].includes(m.role) || typeof m.content !== "string") throw Error("chat");
+            return { role: m.role, content: m.content, images: validAskImages(m.images), error: m.error === true };
+          }));
+        }
+        addChat(CHAT_KEY, askMessages, data.chat, 60);
+        addChat(BALL_CHAT_KEY, ballMessages, data.ball, 40);
+        var previous = new Map();
+        try {
+          changes.forEach(function (value, key) {
+            var old = localStorage.getItem(key);
+            localStorage.setItem(key, value);
+            previous.set(key, old);
+          });
+        } catch (error) {
+          Array.from(previous.entries()).reverse().forEach(function (entry) {
+            if (entry[1] === null) localStorage.removeItem(entry[0]);
+            else localStorage.setItem(entry[0], entry[1]);
+          });
+          throw error;
+        }
+      }
+      $("transferOut").addEventListener("click", function () {
+        var data = transferData();
+        askSure("导出到本机文件？", transferSummary(data) + "。文件包含个人记录，请妥善保存。", "导出文件", function () {
+          downloadBackup(data, "生活助手记录-");
+        });
+      });
+      $("transferIn").addEventListener("click", function () { $("importFile").click(); });
+      function previewTransfer(data) {
+        [data.subjects, data.cards, data.schedule, data.meals.entries].forEach(function (items) {
+          if (!Array.isArray(items) || items.some(function (it) {
+            return !it || typeof it.id !== "string" || !/^[a-zA-Z0-9_-]+$/.test(it.id);
+          })) throw Error("invalid");
+        });
+        askSure("合并记录？", transferSummary(data) + "。相同编号保留本机记录，统计取较大值，聊天仅导入空对话。完成后页面会刷新。", "合并记录", function () {
+          try {
+            mergeRecords(data);
+            location.reload();
+          } catch (error) {
+            toast("导入失败，请检查文件和可用空间，或取消勾选聊天后重新导出");
+          }
+        });
+      }
       $("exportBtn").addEventListener("click", function () {
         var payload = {
           app: "qi-mo-kao-shi-jin-du",
@@ -2981,19 +3144,22 @@
           subjects: state.subjects,
           cards: state.cards
         };
+        downloadBackup(payload, "期末考试进度备份-");
+      });
+      function downloadBackup(payload, prefix) {
         var blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
         var url = URL.createObjectURL(blob);
         var a = document.createElement("a");
         var d = new Date();
         var stamp = d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
         a.href = url;
-        a.download = "期末考试进度备份-" + stamp + ".json";
+        a.download = prefix + stamp + ".json";
         document.body.appendChild(a);
         a.click();
         a.remove();
         setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
         toast("备份文件已导出");
-      });
+      }
       $("importBtn").addEventListener("click", function () { $("importFile").click(); });
       $("importFile").addEventListener("change", function (e) {
         var file = e.target.files && e.target.files[0];
@@ -3001,7 +3167,11 @@
         if (!file) return;
         file.text().then(function (text) {
           var incoming;
-          try { incoming = normalize(JSON.parse(text)); }
+          try {
+            var data = JSON.parse(text);
+            if (data && data.app === "usagi-records-v1") return previewTransfer(data);
+            incoming = normalize(data);
+          }
           catch (err) { toast("这个文件读不了，确认是导出的备份文件"); return; }
           if (!incoming.subjects.length && !incoming.cards.length) {
             toast("备份文件里没有科目或卡片");
@@ -4589,9 +4759,9 @@
       function numOr0(v) { var n = Number(v); return isFinite(n) && n > 0 ? n : 0; }
       function fmtNum(n) { return String(Math.round(n * 10) / 10).replace(/\.0$/, ""); }
 
-      function loadLife() {
-        var sched = lifeLoad(SCHEDULE_KEY, []);
-        scheduleItems = (Array.isArray(sched) ? sched : []).filter(function (it) {
+      function readRecords(sched, meals) {
+        var mealState = { entries: [], goalKcal: 2000 };
+        var scheduleItems = (Array.isArray(sched) ? sched : []).filter(function (it) {
           return it && typeof it === "object" && typeof it.title === "string" && parseDateStr(it.date);
         }).map(function (it) {
           return {
@@ -4605,7 +4775,6 @@
             createdAt: typeof it.createdAt === "number" ? it.createdAt : 0
           };
         });
-        var meals = lifeLoad(MEALS_KEY, null);
         if (meals && typeof meals === "object") {
           mealState.goalKcal = [1600, 1800, 2000, 2200, 2500].indexOf(meals.goalKcal) >= 0 ? meals.goalKcal : 2000;
           mealState.entries = (Array.isArray(meals.entries) ? meals.entries : []).filter(function (it) {
@@ -4624,6 +4793,12 @@
             };
           });
         }
+        return { schedule: scheduleItems, meals: mealState };
+      }
+      function loadLife() {
+        var records = readRecords(lifeLoad(SCHEDULE_KEY, []), lifeLoad(MEALS_KEY, null));
+        scheduleItems = records.schedule;
+        mealState = records.meals;
         var ds = lifeLoad(DEEPSEEK_KEY, null);
         if (ds && typeof ds === "object") {
           legacyDsState.hadLegacy = typeof ds.key === "string" && !!ds.key;
