@@ -1,7 +1,7 @@
-const CACHE = 'usagi-life-v1';
+const CACHE = 'usagi-life-v2';
 const ASSETS = ['./', './index.html', './manifest.webmanifest', './app-icon-192.png', './app-icon-512.png', './apple-touch-icon.png'];
 self.addEventListener('install', event => {
-  event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(ASSETS)));
+  event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(ASSETS.map(url => new Request(url, { cache: "reload" })))).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', event => {
   event.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(key => key.startsWith('usagi-life-') && key !== CACHE).map(key => caches.delete(key)))).then(() => self.clients.claim()));
