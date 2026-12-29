@@ -1,4 +1,4 @@
-const CACHE = 'usagi-life-v2';
+const CACHE = 'usagi-life-v3';
 const ASSETS = ['./', './index.html', './manifest.webmanifest', './app-icon-192.png', './app-icon-512.png', './apple-touch-icon.png'];
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(ASSETS.map(url => new Request(url, { cache: "reload" })))).then(() => self.skipWaiting()));
